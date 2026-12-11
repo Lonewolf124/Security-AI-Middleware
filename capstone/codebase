@@ -1,0 +1,320 @@
+# Security AI Middleware: Code Walkthrough
+
+## 1. The Big Picture
+
+mitmproxy  ==>   addon (logic to detect and perform actions)
+           <==
+VERSION 0  --> redaction ; no tokenisation
+VERSION 1  --> MASKING ; hide and seek  tokenisation
+
+## 2. How the Folders Are Laid Out
+
+Everything that matters is inside `capstone/`.
+
+```text
+capstone/
+
+//version 0
+├── mitm_dlp.py            front door, old version
+├── dlp_engine/            detection and redaction
+│   └── providers/         site-specific handling (old)
+
+// version 0
+├── mitm_has.py            front door, new version
+├── hide_seek/             reversible masking (new)
+│   └── providers/         Claude message formats (can add more adapters)
+
+// models and configuration files
+├── onnx_quantized_all17/  the AI model that spots private data
+├── inspect_*.py           tools for studying websites
+├── test_*.py              checks and demos
+└── *.bat                  Windows start-up scripts
+```
+
+The layers depend on each other like this:
+
+# VERSION 1
+
+1. Front door(mitm_has.py) receives the traffic.
+2. Providers understand each website's message format and pick out your text.
+3. Engine finds and hides private details.
+4. Model and patterns do the actual spotting.
+5. Vault remembers real and fake pairs (new version only).
+
+## 3. One Message, Start to Finish
+
+Say you type:
+
+> I'm Rahul Sharma
+
+on `claude.ai` with the new version running.
+
+
+1. `mitm_has.py` receives the request and hands it to `proxy.py`.
+2. `claude_rpc.py` unpacks Claude's format and finds your sentence.
+3. `hide.py` asks the patterns, the model and the chat's memory what is private.
+4. `spans.py` tidies the model's findings.
+5. `vault.py` checks whether "Rahul Sharma" already has a fake. If not, `surrogates.py` makes one, say "Nikhil Rao".
+6. The message is repacked and sent. Claude only sees "Nikhil Rao".
+7. As the reply streams back, `seek.py` swaps "Nikhil Rao" back to "Rahul Sharma".
+
+## 4. Front Doors and Start-up Scripts
+
+### `mitm_has.py`
+
+The entry point of the new version.
+
+- It first offers each request to the Hide-and-Seek layer.
+- If that layer does not claim it and the site is not `claude.ai`, it passes it to the old code.
+- It also writes a troubleshooting log for Claude and Anthropic traffic.
+
+### `mitm_dlp.py`
+
+The entry point of the old version.
+
+- For ChatGPT, it takes the first part of the first message, runs the engine on it and writes the cleaned text back.
+- For Claude's older format, it cleans the prompt field.
+- If a private key header is found, the whole request is blocked.
+- If nothing is found, the message goes through unchanged.
+
+**Two cautions:**
+
+- It prints the first 200 characters of your original ChatGPT message on screen.
+- If a request is not in the expected format, it lets it through unchecked.
+
+### `start_local.bat`
+
+Runs the new version on one computer, at address `127.0.0.1:8888`. It first checks that the needed files and the model are present.
+
+### `start_proxy.bat`
+
+Runs the old version for the setup where a virtual machine's browser connects to your Windows computer.
+
+### `fix_proxy_firewall.bat`
+
+Removes Windows Firewall rules that block Python, then allows port 8888 from the virtual machine network only. It must be run as administrator.
+
+## 5. The Detection Engine (`dlp_engine`)
+
+### `detectors.py`
+
+Holds three fixed patterns:
+
+- AWS keys
+- GitHub tokens
+- Private key headers
+
+It searches the text and replaces matches with tags. A pattern is exact about shape, so it is reliable for these but finds nothing else.
+
+### `engine.py`
+
+The old version's core.
+
+- It loads the model once at start-up.
+- It runs the patterns first and the model second.
+- Tags already added by the patterns are set aside, so the model does not flag them again.
+- It can walk through nested data and check every piece of text inside.
+
+### `providers/claude.py`
+
+Recognises Claude's older message address and cleans the prompt field. Claude's website has since changed format, so this no longer catches anything there.
+
+### `providers/chatgpt.py`
+
+A similar helper for ChatGPT. Nothing currently uses it, and its address differs from the one in `mitm_dlp.py`.
+
+### The two `__init__.py` files
+
+Both are empty. They only tell Python that these folders are packages whose code can be imported.
+
+## 6. The New Masking Layer (`hide_seek`)
+
+### `__init__.py`
+
+Describes the package and lists the main pieces other code can use: `hide`, `restore` and the vault.
+
+### `proxy.py`
+
+The traffic manager. It has two jobs.
+
+**Going out:**
+- It works out which chat the message belongs to.
+- Runs masking and decides: allow, mask or block.
+- If inspection crashes, the message is blocked, not sent.
+
+**Coming back:**
+- It restores real values in streaming replies, saved history and chat titles.
+- If restoring fails, you simply see the fake.
+
+### `hide.py`
+
+The heart of masking. For each message it:
+
+1. Finds fixed-format secrets, including whole private keys.
+2. Checks Aadhaar and card numbers with their built-in check-digit maths.
+3. Asks the model, reading long text in overlapping pieces so nothing is skipped.
+4. Looks for anything already masked earlier in the chat.
+5. Settles overlapping findings, keeping the stronger or longer one.
+6. Swaps each finding for its fake, doing names first so that a matching email can follow the fake name.
+
+It blocks a private key that has a start line but no end line.
+
+### `detector.py`
+
+Runs the model and applies a strictness setting from 0 to 1.
+
+At 0.5 it follows the model's own judgement. Higher values also flag words the model was unsure about.
+
+### `spans.py`
+
+Cleans up the model's rough findings. It:
+
+- Trims stray punctuation.
+- Stretches a half-caught word to the full word.
+- Joins a value that was split.
+- Separates two values caught as one.
+- Drops tiny false alarms.
+
+### `config.py`
+
+All the settings in one place:
+
+- Where data is stored.
+- How long chats are kept (30 days).
+- Strictness.
+- Which kinds of data to mask.
+
+The groups are credentials, financial, government ID, contact and identity.
+
+### `surrogates.py`
+
+The fake factory. Each kind of data has its own recipe.
+
+- Names come from built-in lists, in English or Hindi script.
+- Phone numbers keep the country code and get new digits.
+- Emails follow the fake name. Company domains are faked, while domains it lists as public mail services are kept.
+- Dates of birth are shifted by the same number of days throughout one chat.
+- Keys and ID numbers keep their shape with random characters.
+- Where no recipe applies, such as an address, it becomes a numbered label like `[ADDRESS_1]`.
+
+### `vault.py`
+
+The memory, stored in a small local database file.
+
+- Real and fake values are both encrypted.
+- To find a value again it uses a scrambled fingerprint, so the plain value is never stored.
+- Each chat has its own record, so the same value gets the same fake within that chat.
+- It also learns name parts: after "Rahul Sharma", a later "Rahul" gets the matching fake first name.
+- Old chats are deleted when the proxy starts.
+
+**Security concern:** The encryption key sits in the same folder as the database, so anyone who gets both can read everything.
+
+### `matching.py`
+
+Finds known values even when written a little differently:
+
+- Other capital letters.
+- Extra spaces.
+- Dashes in an ID number.
+- Possessive forms such as "Rahul's".
+
+It tries longer values first.
+
+### `seek.py`
+
+Puts real values back.
+
+Replies arrive in small pieces, so a fake name may be cut in half. The code holds back the end of a piece if it could be the start of a fake, and releases it once the next piece settles the question.
+
+### `proto.py`
+
+Claude sends data in a compact non-text format called protobuf, and does not publish its layout.
+
+This file reads it by guessing the structure, changes only the text that needs changing and copies everything else exactly.
+
+### `providers/claude_rpc.py`
+
+Understands Claude's current format.
+
+- On the way out it masks your message and other free-written text, while leaving settings untouched.
+- On the way back it restores text piece by piece.
+
+The format was worked out from captured traffic, so it can break when Claude changes its website.
+
+### `providers/claude_web.py`
+
+Handles the older, plain-text (JSON) format. It masks the prompt, title text and text pulled from pasted documents.
+
+### `trace.py`
+
+A diagnostic log that records the shape of traffic:
+
+- Addresses.
+- Field names.
+- Text lengths.
+
+It is on by default. A setting can also record the start of each text, meant only for fake test data.
+
+### `audit.py`
+
+A command that shows what has been masked in each chat. Real values appear only if you add `--reveal`.
+
+### `README.md`
+
+The notes for this layer: how to run it, settings, measured results and known gaps.
+
+## 7. The AI Model Folder (`onnx_quantized_all17`)
+
+The model reads text and labels each word piece, for example as part of a name or a phone number.
+
+It knows 17 kinds of private data. It is a shrunk version of a language model, so it runs on an ordinary processor.
+
+| File | What it is |
+|---|---|
+| `pii_model.py` | Loads the model, runs it, and joins labelled pieces into whole values |
+| `test_pii_model.py` | A small demo on a sample sentence; older code in it is switched off |
+| `config.json` | The model's design and its list of labels |
+| `ort_config.json` | How the model was shrunk |
+| `tokenizer.json`, `vocab.txt` | The dictionary used to cut text into pieces |
+| `tokenizer_config.json`, `special_tokens_map.json` | Settings for that cutting |
+| `model_quantized.onnx` | The model itself. Not in your zip; download it using the README link |
+
+## 8. Study and Test Files
+
+### `inspect_claude.py` and `inspect_gemini.py`
+
+Temporary tools for learning how a website packages its messages. They print the structure, such as field names and lengths. Neither protects anything.
+
+### `inspect_chatgpt.py`
+
+The top part is switched off. The part still active redacts prompts from one mobile, logged-out ChatGPT address. It only works if you start mitmproxy with this file.
+
+### `test_engine.py`
+
+A demo that runs one sample sentence through the old engine and prints the result.
+
+### `test_hide_seek.py`
+
+Automatic checks for the vault, fake values, clean-up of findings, masking, streaming restore and the proxy.
+
+### `test_claude_rpc.py`
+
+Checks for reading and rewriting Claude's current format.
+
+**Test results:** 73 tests, 70 passed and 3 skipped.
+
+## 9. Other Files
+
+- **Top-level `README.md`:** Setup guide, mostly for the old version. Its folder layout does not show `hide_seek`.
+- **`.gitignore`:** Lists files that should not be uploaded to GitHub.
+
+## 10. Gaps to Keep in Mind
+
+- Attached and pasted files are not checked on Claude's current website.
+- Only Claude has reversible masking.
+- The model misses some values. The project's notes report about 5.5% slipping through on their test prompts; this was not independently re-measured.
+- The code has not been tried against the live websites.
+
+---
+
+**Overall:** The project has two approaches to protecting sensitive information in AI traffic. The older DLP engine permanently redacts detected values, while the newer Hide-and-Seek layer replaces them with realistic, reversible fake values using a local encrypted vault.
