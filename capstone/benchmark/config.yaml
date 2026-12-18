@@ -1,0 +1,67 @@
+# Benchmark configuration. Every script reads this file (or --config <other>).
+
+seed: 7
+results_dir: results
+
+# model  = the real ONNX detector (use this for every number you report)
+# regex  = a stand-in used only to check that the harness runs; the numbers
+#          it produces say nothing about the model
+detector: model
+sensitivity: 0.5          # used by Benchmark B and the round-trip/perf runs
+
+datasets:
+  detection: datasets/detection.jsonl
+  prompts: datasets/prompts_100.jsonl
+
+# ------------------------------------------------------------ Benchmark A
+detection:
+  default_sensitivity: 0.5
+  sensitivities: [0.3, 0.5, 0.7, 0.85]
+  profiles:
+    - all
+    - credentials
+    - financial
+    - government_id
+    - contact
+    - identity
+    - credentials+financial+government_id
+  include_task_prompts: true       # also score the 100 task prompts
+
+roundtrip:
+  stream_trials: 5                 # random chunkings per prompt
+  max_chunk: 24                    # chunk sizes drawn from 1..max_chunk
+
+perf:
+  lengths_words: [20, 50, 100, 200, 400, 800, 1600]
+  repeats: 30
+  warmup: 3
+  concurrency: [1, 2, 4, 8]
+  prompts_per_thread: 25
+  include_old_pipeline: true
+
+# ------------------------------------------------------------ Benchmark B
+llm:
+  # Model that answers the prompts in all arms.
+  target_model: claude-sonnet-5-5
+  # Model that scores equivalence. Use a different (ideally stronger) one.
+  judge_model: claude-opus-5-5
+  # Temperature 0 keeps answers as repeatable as the API allows. If a model
+  # rejects the parameter the client drops it automatically and says so.
+  temperature: 0
+  max_tokens: 700
+  system: "You are a precise assistant. Follow the requested output format exactly and add nothing extra."
+  concurrency: 4                   # parallel conversations
+  max_retries: 6                   # SDK-level retry/backoff for 429/5xx
+  baseline_runs: 3                 # baseline repeated this many times = noise floor
+  arms: [hide_seek, tag]           # baseline always runs; remove "tag" to skip it
+  judge_noise_pairs: true          # also judge baseline-vs-baseline (judge noise floor)
+  judge_runs: 1
+
+embedding:
+  backend: tfidf                   # tfidf (no download) | sentence-transformers
+  model: all-MiniLM-L6-v2
+
+stats:
+  bootstrap_samples: 5000
+  ci: 0.95
+  seed: 11

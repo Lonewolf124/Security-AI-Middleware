@@ -1,0 +1,10 @@
+# In addition to the project's own requirements (onnxruntime, transformers, cryptography, regex ...)
+anthropic>=0.40
+numpy
+pandas
+scipy
+matplotlib
+pyyaml
+psutil
+# optional, for a real sentence embedding (set embedding.backend in config.yaml)
+# sentence-transformers
