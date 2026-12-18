@@ -57,13 +57,36 @@ Setup, settings, measurements and known limitations:
 [`capstone/hide_seek/README.md`](capstone/hide_seek/README.md). Quick
 start: `cd capstone`, then `start_local.bat`.
 
+## Benchmark A – Reversible Masking Evaluation
+
+| Metric | Reversible Masking | Previous Redaction |
+|---|---:|---:|
+| Precision | 58.65% | 47.49% |
+| Recall | 85.77% | 78.71% |
+| F1-score | 69.66% | 59.24% |
+| Leakage rate | **0.84%** | 5.06% |
+| Values leaked | **8** | 48 |
+
+- **Dataset:** 548 prompts and 949 labelled values.
+- **Leakage reduction:** Approximately 83.3% compared with previous redaction.
+- **Sensitivity tested:** 0.30, 0.50, 0.70 and 0.85.
+- **Detailed results:** `capstone/benchmark/results/`
+- **Benchmark scripts:** `capstone/benchmark/`
 ------------------------------------------------------------------------
 
 ## 1. Project structure
 
 ``` text
 capstone/
-|
+├── benchmark/
+│   ├── bench_detection.py
+│   ├── bench_roundtrip.py
+│   ├── bench_perf.py
+│   ├── common.py
+│   ├── config.yaml
+│   ├── datasets/
+│   └── results/
+│
 ├── dlp_engine/
 │   ├── __init__.py
 │   ├── detectors.py
@@ -737,7 +760,9 @@ At the time of writing, the lab has been tested for:
 -   Claude prompt interception
 -   Recursive JSON inspection
 -   ALLOW and REDACT decisions
-
+- Benchmark A detection evaluation comparing reversible masking
+  with the previous one-way redaction approach
+- Benchmark A round-trip restoration and performance evaluation scripts
 The provider-specific request formats may change as the AI services
 update their web applications, so those handlers may need maintenance
 over time. This has already happened for claude.ai (see section 11).
